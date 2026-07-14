@@ -1,0 +1,293 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>MN AI Vision — Real-Time Detection Dashboard</title>
+  <meta name="description" content="Advanced real-time AI dashboard: finger counting and multi-object recognition with TensorFlow.js and MediaPipe, running 100% in your browser.">
+  <link rel="stylesheet" href="style.css">
+
+  <!-- TensorFlow.js and COCO-SSD -->
+  <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.10.0/dist/tf.min.js" crossorigin="anonymous"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd@2.2.3/dist/coco-ssd.min.js" crossorigin="anonymous"></script>
+
+  <!-- MediaPipe Hands -->
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js" crossorigin="anonymous"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+</head>
+<body>
+
+  <!-- ═══ HEADER ═══ -->
+  <header id="appHeader">
+    <div class="logo-wrap">
+      <div class="logo-icon">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/>
+        </svg>
+      </div>
+      <div>
+        <h1 class="logo-title">MN AI Vision</h1>
+        <p class="logo-sub">Real-Time Detection Dashboard</p>
+      </div>
+    </div>
+
+    <div class="header-center">
+      <!-- Mode Toggle Pill -->
+      <div class="mode-pill" id="modePill">
+        <button class="mode-btn active" id="modeFingers" data-mode="fingers">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 11V6a2 2 0 0 0-4 0v5"/><path d="M14 10V4a2 2 0 0 0-4 0v6"/><path d="M10 10.5V6a2 2 0 0 0-4 0v8"/><path d="M6 14v1a6 6 0 0 0 12 0v-5a2 2 0 0 0-2-2H6"/></svg>
+          Finger Count
+        </button>
+        <button class="mode-btn" id="modeObjects" data-mode="objects">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="7" width="20" height="14" rx="2" ry="2"/><path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"/></svg>
+          Object Scan
+        </button>
+      </div>
+    </div>
+
+    <div class="header-right">
+      <div class="stat-chip" id="fpsChip">
+        <span class="stat-label">FPS</span>
+        <span class="stat-val" id="fpsDisplay">0</span>
+      </div>
+      <div class="system-badge" id="systemStatusBadge">
+        <div class="pulse-dot"></div>
+        <span id="systemStatusText">Loading...</span>
+      </div>
+    </div>
+  </header>
+
+  <!-- ═══ MAIN LAYOUT ═══ -->
+  <main class="app-grid">
+
+    <!-- ── LEFT: Camera Viewport ── -->
+    <div class="viewport-col">
+      <div class="viewport-wrap" id="viewportWrap">
+
+        <!-- HUD overlays -->
+        <div class="hud-top">
+          <div class="hud-chip" id="modeIndicator">
+            <span class="mode-dot mode-fingers-dot"></span>
+            <span id="modeLabel">FINGER MODE</span>
+          </div>
+          <div class="hud-chip">
+            <span id="resolutionDisplay">—</span>
+          </div>
+        </div>
+
+        <!-- Detection count overlay (object mode) -->
+        <div class="hud-bottom" id="hudBottom" style="display:none;">
+          <div class="hud-chip obj-count-chip">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="12" height="12"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/></svg>
+            <span id="objectCountLabel">0 Objects</span>
+          </div>
+        </div>
+
+        <video id="webcam" autoplay playsinline muted></video>
+        <canvas id="outputCanvas"></canvas>
+
+        <!-- Placeholder -->
+        <div class="cam-placeholder" id="cameraPlaceholder">
+          <div class="placeholder-ring">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/>
+              <circle cx="12" cy="13" r="4"/>
+            </svg>
+          </div>
+          <h2>Camera Inactive</h2>
+          <p>Select your camera and click <strong>Start</strong> to begin detection</p>
+        </div>
+      </div>
+
+      <!-- Camera Controls -->
+      <div class="cam-controls glass-card">
+        <button id="btnStart" class="btn btn-start" disabled>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" width="16" height="16"><polygon points="5 3 19 12 5 21 5 3"/></svg>
+          Start
+        </button>
+        <button id="btnStop" class="btn btn-stop" disabled>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" width="16" height="16"><rect x="4" y="4" width="16" height="16" rx="2"/></svg>
+          Stop
+        </button>
+        <div class="cam-select-wrap">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="14" height="14"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
+          <select id="cameraSelect" aria-label="Select Camera Device"></select>
+        </div>
+      </div>
+
+      <!-- Model Status Row -->
+      <div class="model-status-row glass-card">
+        <div class="model-chip" id="chipCoco">
+          <div class="model-dot spinning" id="dotCoco"></div>
+          <span>COCO-SSD</span>
+          <span class="model-badge loading" id="badgeCoco">Loading</span>
+        </div>
+        <div class="model-chip" id="chipHands">
+          <div class="model-dot spinning" id="dotHands"></div>
+          <span>MediaPipe</span>
+          <span class="model-badge loading" id="badgeHands">Loading</span>
+        </div>
+        <div class="model-chip confidence-control">
+          <span style="white-space:nowrap; color:var(--text-muted); font-size:0.75rem;">Min. Confidence</span>
+          <input type="range" id="confidenceThreshold" min="0.2" max="0.9" step="0.05" value="0.4" style="width:80px;">
+          <span class="model-badge" id="confVal" style="background:rgba(99,102,241,0.15);color:#a5b4fc;">40%</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- ── RIGHT: Info Panels ── -->
+    <div class="panel-col">
+
+      <!-- FINGER PANEL (shown in finger mode) -->
+      <div class="panel glass-card" id="fingerPanel">
+        <div class="panel-header">
+          <div class="panel-icon-wrap" style="background:rgba(99,102,241,0.15);">
+            <svg viewBox="0 0 24 24" fill="none" stroke="#818cf8" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 11V6a2 2 0 0 0-4 0v5"/><path d="M14 10V4a2 2 0 0 0-4 0v6"/><path d="M10 10.5V6a2 2 0 0 0-4 0v8"/><path d="M6 14v1a6 6 0 0 0 12 0v-5a2 2 0 0 0-2-2H6"/></svg>
+          </div>
+          <div>
+            <h2 class="panel-title">Finger Counter</h2>
+            <p class="panel-subtitle">Real-time hand tracking</p>
+          </div>
+        </div>
+
+        <div class="finger-big-display">
+          <div class="finger-number-wrap">
+            <div class="finger-glow-ring"></div>
+            <div class="finger-number-box">
+              <span class="finger-count-val" id="fingerCountText">0</span>
+              <span class="finger-count-label">Fingers</span>
+            </div>
+          </div>
+          <div class="hand-info">
+            <span class="hand-name" id="handDetectedText">No Hand</span>
+            <span class="hand-sub" id="handSideText">Show a hand to begin</span>
+          </div>
+        </div>
+
+        <div class="finger-grid">
+          <div class="finger-card" id="fingerThumb">
+            <div class="finger-card-icon">👍</div>
+            <span>Thumb</span>
+            <div class="finger-dot"></div>
+          </div>
+          <div class="finger-card" id="fingerIndex">
+            <div class="finger-card-icon">☝️</div>
+            <span>Index</span>
+            <div class="finger-dot"></div>
+          </div>
+          <div class="finger-card" id="fingerMiddle">
+            <div class="finger-card-icon">🖕</div>
+            <span>Middle</span>
+            <div class="finger-dot"></div>
+          </div>
+          <div class="finger-card" id="fingerRing">
+            <div class="finger-card-icon">💍</div>
+            <span>Ring</span>
+            <div class="finger-dot"></div>
+          </div>
+          <div class="finger-card" id="fingerPinky">
+            <div class="finger-card-icon">🤙</div>
+            <span>Pinky</span>
+            <div class="finger-dot"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- OBJECT PANEL (shown in object mode) -->
+      <div class="panel glass-card" id="objectPanel" style="display:none;">
+        <div class="panel-header">
+          <div class="panel-icon-wrap" style="background:rgba(16,185,129,0.15);">
+            <svg viewBox="0 0 24 24" fill="none" stroke="#34d399" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="7" width="20" height="14" rx="2" ry="2"/><path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"/></svg>
+          </div>
+          <div>
+            <h2 class="panel-title">Object Scanner</h2>
+            <p class="panel-subtitle">All detected objects listed below</p>
+          </div>
+          <button class="speak-btn" id="btnSpeakNow" title="Read all detected objects aloud">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>
+          </button>
+        </div>
+
+        <!-- Primary detected object (big display) -->
+        <div class="primary-object-card" id="primaryObjectCard">
+          <div class="obj-icon-area" id="objIconArea">
+            <span class="obj-emoji" id="objEmoji">📦</span>
+          </div>
+          <div class="obj-text-area">
+            <span class="obj-category" id="objCategory">Waiting...</span>
+            <h3 class="obj-name" id="detectedObjectName">No Object Detected</h3>
+            <div class="conf-row">
+              <div class="conf-bar-bg"><div class="conf-bar-fill" id="confidenceBar"></div></div>
+              <span class="conf-pct" id="confidenceVal">—</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- All detected objects list -->
+        <div class="all-objects-wrap">
+          <div class="all-objects-header">
+            <span>All Objects in Frame</span>
+            <span class="obj-count-badge" id="objCountBadge">0</span>
+          </div>
+          <div class="all-objects-list" id="allObjectsList">
+            <div class="empty-state">Point camera at any object to detect it</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- VOICE SETTINGS PANEL -->
+      <div class="panel glass-card" id="voicePanel">
+        <div class="panel-header">
+          <div class="panel-icon-wrap" style="background:rgba(245,158,11,0.15);">
+            <svg viewBox="0 0 24 24" fill="none" stroke="#fbbf24" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>
+          </div>
+          <h2 class="panel-title">Voice Feedback</h2>
+        </div>
+        <div class="voice-toggles">
+          <div class="vtoggle active" id="toggleSpeakObject">
+            <span>Speak Objects</span>
+            <div class="toggle-pill"><div class="toggle-knob"></div></div>
+          </div>
+          <div class="vtoggle" id="toggleSpeakFingers">
+            <span>Speak Fingers</span>
+            <div class="toggle-pill"><div class="toggle-knob"></div></div>
+          </div>
+        </div>
+        <div class="voice-controls">
+          <div class="voice-select-wrap">
+            <select id="voiceSelect" aria-label="Select speech voice"></select>
+          </div>
+          <div class="slider-row">
+            <label>Rate <span class="slider-val" id="rateVal">1.0×</span></label>
+            <input type="range" id="speechRate" min="0.5" max="2.0" step="0.1" value="1.0">
+          </div>
+          <div class="slider-row">
+            <label>Pitch <span class="slider-val" id="pitchVal">1.0</span></label>
+            <input type="range" id="speechPitch" min="0.5" max="1.5" step="0.1" value="1.0">
+          </div>
+        </div>
+      </div>
+
+      <!-- DETECTION LOG -->
+      <div class="panel glass-card log-panel">
+        <div class="panel-header">
+          <div class="panel-icon-wrap" style="background:rgba(168,85,247,0.15);">
+            <svg viewBox="0 0 24 24" fill="none" stroke="#c084fc" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
+          </div>
+          <h2 class="panel-title">Detection Log</h2>
+          <button class="clear-log-btn" id="btnClearLog" title="Clear log">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>
+          </button>
+        </div>
+        <ul class="log-list" id="detectionHistoryList">
+          <li class="log-empty">Log is empty — start detection to see events</li>
+        </ul>
+      </div>
+
+    </div>
+  </main>
+
+  <script src="app.js"></script>
+</body>
+</html>
